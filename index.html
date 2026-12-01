@@ -156,9 +156,9 @@
 
   /* ============ SETTINGS (edit these) ============ */
   // Image file in your repo (same folder as index.html), or a full https:// link to an image. File names are case-sensitive on GitHub Pages.
-  const IMAGE_SRC = "CD92BB16-95D1-433F-B8C3-B644C91694D2.gif";
+  const IMAGE_SRC = "CD92BB16-95D1-433F-B8C3-B644C91694D2.gif?v=2";
   const CLICKS_BEFORE_POPUP = 5;   // number of clicks/taps before the popup + fullscreen happen
-  const SOUND_SRC = "Flappy%20Sounds.mp3"; // mp3 in your repo, same folder as index.html (%20 = the space in the file name)
+  const SOUND_SRC = "Flappy%20Sounds.mp3?v=2"; // mp3 in your repo, same folder as index.html (%20 = the space in the file name)
   const SOUND_VOLUME = 1;          // 0 = silent, 1 = full (the player's device volume still applies)
   /* ================================================ */
 
@@ -348,8 +348,8 @@
     triggered = false;
     closePopup();
   }
-  closeBtn.addEventListener("click", () => { closePopup(); closeBtn.blur(); });
-  restartBtn.addEventListener("click", () => { restartGame(); restartBtn.blur(); });
+  closeBtn.addEventListener("click", (e) => { e.stopPropagation(); closePopup(); closeBtn.blur(); });
+  restartBtn.addEventListener("click", (e) => { e.stopPropagation(); restartGame(); restartBtn.blur(); });
   // Clicking the buttons should not also flap the bird
   for (const b of [closeBtn, restartBtn]) {
     b.addEventListener("pointerdown", (e) => e.stopPropagation());
@@ -370,6 +370,11 @@
   document.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     flap();
+  });
+
+  // Count clicks on the "click" event: browsers only allow fullscreen and sound
+  // after a full click/tap, so this is the reliable place to start them (phones included).
+  document.addEventListener("click", () => {
     registerClick();
   });
 

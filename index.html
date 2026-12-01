@@ -84,6 +84,28 @@
     gap: 12px;
     pointer-events: none;
   }
+  #popup .hack {
+    position: absolute;
+    left: 0;
+    right: 0;
+    padding: 0 12px;
+    text-align: center;
+    font-family: "Courier New", Courier, monospace;
+    font-weight: bold;
+    letter-spacing: 0.08em;
+    color: #ff2a2a;
+    text-shadow: 0 0 6px #ff0000, 0 0 16px #a00000;
+    pointer-events: none;
+    z-index: 2;
+  }
+  #popup .hack-top {
+    top: calc(16px + env(safe-area-inset-top, 0px));
+    font-size: clamp(20px, 5.5vw, 56px);
+  }
+  #popup .hack-bottom {
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    font-size: clamp(16px, 3.6vw, 34px);
+  }
   #popup .fallback a { color: #ffd84a; pointer-events: auto; }
   #popup button {
     padding: 10px 26px;
@@ -117,8 +139,10 @@
 
 <div id="popup" role="dialog" aria-modal="true" aria-label="Image">
   <div class="box">
+    <div class="hack hack-top">HACKED BY ATLAS TOBY</div>
     <img id="popupImg" alt="Popup image">
     <div class="fallback" id="popupFallback">Loading image…</div>
+    <div class="hack hack-bottom">IP - 192.168.1.1/225</div>
     <div class="buttons">
       <button id="restartBtn" type="button">Restart game</button>
       <button id="closeBtn" type="button">Close image</button>

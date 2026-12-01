@@ -41,41 +41,50 @@
     display: none;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.45);
+    background: #000;
     z-index: 100;
-    padding: 16px;
+    padding: 0;
     pointer-events: none; /* clicks pass through so the game keeps running */
   }
   #popup.open { display: flex; }
   #popup .box {
-    position: relative;
-    max-width: 96vw;
-    max-height: 96vh;
+    position: absolute;
+    inset: 0;
     display: flex;
-    flex-direction: column;
     align-items: center;
+    justify-content: center;
   }
   #popup img {
-    max-width: 96vw;
-    max-height: 88vh;
+    /* Image size: change 80 to make it bigger or smaller (100 = full screen) */
+    max-width: 80vw;
+    max-height: 75vh;
+    width: auto;
+    height: auto;
     object-fit: contain;
-    border-radius: 6px;
-    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
     animation: pop 0.25s ease-out;
   }
   #popup .fallback {
     display: none;
     color: var(--ink);
-    font-size: 28px;
+    font-size: 22px;
     text-align: center;
-    padding: 40px;
+    padding: 24px 32px;
+    background: rgba(0, 0, 0, 0.8);
+    border-radius: 10px;
+    max-width: 90vw;
   }
+  #popup .fallback { position: relative; }
   #popup .buttons {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
     display: flex;
+    justify-content: center;
     gap: 12px;
-    margin-top: 14px;
-    pointer-events: auto;
+    pointer-events: none;
   }
+  #popup .fallback a { color: #ffd84a; pointer-events: auto; }
   #popup button {
     padding: 10px 26px;
     font-size: 16px;
@@ -87,11 +96,15 @@
     border-radius: 8px;
     cursor: pointer;
     pointer-events: auto;
+    opacity: 0.12;   /* change this to make the buttons more or less see-through (0 = invisible, 1 = solid) */
+    transition: opacity 0.15s;
   }
+  #popup button:hover,
+  #popup button:focus-visible { opacity: 0.7; }
   #popup button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   @keyframes pop {
-    from { transform: scale(0.6); opacity: 0; }
-    to   { transform: scale(1); opacity: 1; }
+    from { opacity: 0; }
+    to   { opacity: 1; }
   }
   @media (prefers-reduced-motion: reduce) {
     #popup img { animation: none; }
@@ -105,7 +118,7 @@
 <div id="popup" role="dialog" aria-modal="true" aria-label="Image">
   <div class="box">
     <img id="popupImg" alt="Popup image">
-    <div class="fallback" id="popupFallback">Add an image file named <b>popup.png</b> next to index.html</div>
+    <div class="fallback" id="popupFallback">Loading image…</div>
     <div class="buttons">
       <button id="restartBtn" type="button">Restart game</button>
       <button id="closeBtn" type="button">Close image</button>
@@ -118,8 +131,11 @@
   "use strict";
 
   /* ============ SETTINGS (edit these) ============ */
-  const IMAGE_SRC = "popup.png";   // path/URL of the image that pops up (put the file in your repo next to index.html)
+  // Image file in your repo (same folder as index.html), or a full https:// link to an image. File names are case-sensitive on GitHub Pages.
+  const IMAGE_SRC = "CD92BB16-95D1-433F-B8C3-B644C91694D2.gif";
   const CLICKS_BEFORE_POPUP = 5;   // number of clicks/taps before the popup + fullscreen happen
+  const SOUND_SRC = "Flappy%20Sounds.mp3"; // mp3 in your repo, same folder as index.html (%20 = the space in the file name)
+  const SOUND_VOLUME = 1;          // 0 = silent, 1 = full (the player's device volume still applies)
   /* ================================================ */
 
   const canvas = document.getElementById("game");
@@ -175,8 +191,7 @@
     } else if (state === "playing") {
       bird.vy = FLAP_V;
     } else if (state === "over" && overTime > 0.5) {
-      reset();
-      state = "ready";
+      restartGame();
     }
   }
 
@@ -206,27 +221,108 @@
   const closeBtn = document.getElementById("closeBtn");
   const restartBtn = document.getElementById("restartBtn");
 
-  popupImg.addEventListener("error", () => {
+  // Preload the image as soon as the page opens so it is ready when the popup fires.
+  // Builds a list of alternate addresses for the same image and tries them one by one.
+  const urls = [IMAGE_SRC];
+  const giphyId = (IMAGE_SRC.match(/giphy\.com\/(?:media\/)?(?:v1\.[^\/]+\/)?([A-Za-z0-9]+)\/giphy\.gif/) || [])[1];
+  if (giphyId) {
+    urls.push(
+      "https://media.giphy.com/media/" + giphyId + "/giphy.gif",
+      "https://i.giphy.com/" + giphyId + ".gif",
+      "https://media1.giphy.com/media/" + giphyId + "/giphy.gif",
+      "https://media2.giphy.com/media/" + giphyId + "/giphy.gif"
+    );
+  }
+  const discordAlt = IMAGE_SRC.replace("cdn.discordapp.com", "media.discordapp.net");
+  if (discordAlt !== IMAGE_SRC) urls.push(discordAlt);
+
+  // Each address is tried twice: without a referrer, then with the browser default
+  const attempts = [];
+  for (const u of [...new Set(urls)]) {
+    attempts.push({ url: u, policy: "no-referrer" });
+    attempts.push({ url: u, policy: "" });
+  }
+  let attemptIndex = 0;
+  let imageLoaded = false;
+  let imageFailed = false;
+
+  function showStatus(html) {
     popupImg.style.display = "none";
+    popupFallback.innerHTML = html;
     popupFallback.style.display = "block";
-  });
+  }
+  function loadImage() {
+    const a = attempts[attemptIndex];
+    popupImg.referrerPolicy = a.policy;
+    popupImg.src = a.url;
+  }
+  function startLoading() {
+    attemptIndex = 0;
+    imageLoaded = false;
+    imageFailed = false;
+    showStatus("Loading image\u2026");
+    loadImage();
+  }
   popupImg.addEventListener("load", () => {
-    popupImg.style.display = "block";
+    imageLoaded = true;
+    imageFailed = false;
     popupFallback.style.display = "none";
+    popupImg.style.display = "block";
   });
+  popupImg.addEventListener("error", () => {
+    attemptIndex++;
+    if (attemptIndex < attempts.length) {
+      loadImage();
+    } else {
+      imageFailed = true;
+      const link = document.createElement("a");
+      link.href = IMAGE_SRC;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "Open the image link";
+      showStatus("Image failed to load.<br>Check your internet connection or the <b>IMAGE_SRC</b> link.<br>");
+      popupFallback.appendChild(link);
+    }
+  });
+  startLoading();
+
+  /* ---------- Sound ---------- */
+  const sound = new Audio(SOUND_SRC);
+  sound.preload = "auto";
+  sound.volume = SOUND_VOLUME;
+
+  function startSound() {
+    try {
+      sound.currentTime = 0;
+      const p = sound.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } catch (e) { /* ignore */ }
+  }
+  function stopSound() {
+    try {
+      sound.pause();
+      sound.currentTime = 0;
+    } catch (e) { /* ignore */ }
+  }
 
   function openPopup() {
-    popupImg.src = IMAGE_SRC;
+    startSound();
+    // If it failed earlier (e.g. you were offline), try again now
+    if (imageFailed) startLoading();
     popup.classList.add("open");
     popupOpen = true;
   }
   function closePopup() {
+    stopSound();
     popup.classList.remove("open");
     popupOpen = false;
   }
   function restartGame() {
     reset();
     state = "ready";
+    clickCount = 0;       // popup pops up again after another 5 clicks
+    triggered = false;
+    closePopup();
   }
   closeBtn.addEventListener("click", () => { closePopup(); closeBtn.blur(); });
   restartBtn.addEventListener("click", () => { restartGame(); restartBtn.blur(); });

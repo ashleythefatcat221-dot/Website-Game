@@ -1,0 +1,52 @@
+name: Deploy Flappy Bird to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Get the repository files
+        uses: actions/checkout@v4
+
+      - name: Check the game, image and sound files exist
+        run: |
+          for f in "index.html" "CD92BB16-95D1-433F-B8C3-B644C91694D2.gif" "Flappy Sounds.mp3"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing file in the repo root: $f (names are case-sensitive)"
+              exit 1
+            fi
+          done
+
+      - name: Put the game, image and sound into the site folder
+        run: |
+          mkdir -p _site
+          cp "index.html" "CD92BB16-95D1-433F-B8C3-B644C91694D2.gif" "Flappy Sounds.mp3" _site/
+          ls -la _site
+
+      - name: Set up Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload the site folder
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

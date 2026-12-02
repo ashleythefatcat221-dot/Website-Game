@@ -35,6 +35,12 @@ jobs:
               echo "::warning::Not found in the repo root: $f (names are case-sensitive)"
             fi
           done
+          if ! ls CoinAnimation.* >/dev/null 2>&1; then
+            echo "::warning::No CoinAnimation file found in the repo root (expected CoinAnimation.mp4, .webm, .gif, etc.)"
+          fi
+          if ! ls Guide.* >/dev/null 2>&1 && ! ls guide.* >/dev/null 2>&1; then
+            echo "::warning::No Guide image found in the repo root (expected Guide.png, Guide.jpg, etc.)"
+          fi
 
       - name: Put every game file into the site folder
         run: |

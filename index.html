@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Flappy Bird v11</title>
+<title>Flappy Bird v13</title>
 <style>
   :root {
     --page-bg: #1b2a3a;
@@ -54,26 +54,68 @@
     align-items: center;
     justify-content: center;
   }
-  #popup img {
-    /* Image size: raise or lower these two numbers (100 = full screen) */
-    max-width: 100vw;
-    max-height: 95vh;
+  /* Layout: left animation | main image | right animation (26vw + 48vw + 26vw = full width) */
+  #popup .coin-slot {
+    flex: 0 0 26vw;
+    width: 26vw;
+    height: 85vh;      /* raise or lower to make the animations taller or shorter */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  #popup .coin-slot video,
+  #popup .coin-slot img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  #popup .center {
+    flex: 0 0 48vw;
+    width: 48vw;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #popup #popupImg {
+    max-width: 100%;
+    max-height: 85vh;
     width: auto;
     height: auto;
     object-fit: contain;
     animation: pop 0.25s ease-out;
   }
+  /* Tall/narrow screens (phones held upright): slightly narrower animations */
+  @media (max-aspect-ratio: 1/1) {
+    #popup .coin-slot { flex-basis: 24vw; width: 24vw; }
+    #popup .center { flex-basis: 52vw; width: 52vw; }
+  }
   #popup .fallback {
     display: none;
     color: var(--ink);
-    font-size: 22px;
+    font-size: clamp(13px, 2vw, 22px);
     text-align: center;
-    padding: 24px 32px;
+    padding: 16px 20px;
     background: rgba(0, 0, 0, 0.8);
     border-radius: 10px;
-    max-width: 90vw;
+    max-width: 100%;
   }
   #popup .fallback { position: relative; }
+  #popup .scatter {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  #popup .scatter img {
+    position: absolute;
+    display: block;
+    object-fit: contain;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
   #popup .hack {
     position: absolute;
     left: 0;
@@ -102,7 +144,7 @@
     to   { opacity: 1; }
   }
   @media (prefers-reduced-motion: reduce) {
-    #popup img { animation: none; }
+    #popup #popupImg { animation: none; }
   }
 </style>
 </head>
@@ -112,9 +154,14 @@
 
 <div id="popup" role="dialog" aria-modal="true" aria-label="Image">
   <div class="box">
+    <div class="scatter" id="scatter"></div>
     <div class="hack hack-top">HACKED BY ATLAS TOBY</div>
-    <img id="popupImg" alt="Popup image">
-    <div class="fallback" id="popupFallback">Loading image…</div>
+    <div class="coin-slot" id="coinLeft"></div>
+    <div class="center">
+      <img id="popupImg" alt="Popup image">
+      <div class="fallback" id="popupFallback">Loading image…</div>
+    </div>
+    <div class="coin-slot" id="coinRight"></div>
     <div class="hack hack-bottom">IP - 192.168.1.1/225</div>
   </div>
 </div>
@@ -132,6 +179,11 @@
   const HOLD_O_SECONDS = 5;        // the only way to close the popup: hold the O key this long
   const SOUND_SRC = "Flappy%20Sounds.mp3?v=2"; // mp3 in your repo, same folder as index.html (%20 = the space in the file name)
   const SOUND_VOLUME = 1;          // 0 = silent, 1 = full (the player's device volume still applies)
+  const COIN_NAME = "CoinAnimation"; // the animation's file name WITHOUT the ending (e.g. CoinAnimation.mp4), same folder as index.html
+  const GUIDE_NAME = "Guide";      // image scattered around the empty space: file name WITHOUT the ending (Guide.png, Guide.jpg ...)
+  const GUIDE_MAX_TILES = 40;      // most copies that will be scattered
+  const GUIDE_SMALLEST = 3;        // smallest copy, as a % of the screen's short side (raise it for fewer, bigger copies)
+  const COIN_VIDEO_SOUND = false;  // false = the two animations play silently, true = they play their own sound too
   /* ================================================ */
 
   const canvas = document.getElementById("game");
@@ -290,6 +342,206 @@
   });
   startLoading();
 
+  /* ---------- Coin animation (one copy on the left, one on the right) ---------- */
+  const COIN_VIDEO_EXTS = ["mp4", "webm", "mov", "m4v", "ogv"];   // tried in this order
+  const COIN_IMAGE_EXTS = ["gif", "webp", "apng", "png"];         // used if it turns out to be an animated image
+  const coinVideos = [];
+
+  function useCoinImage(slot) {
+    const img = document.createElement("img");
+    img.alt = "";
+    let i = 0;
+    img.addEventListener("error", () => {
+      i++;
+      if (i < COIN_IMAGE_EXTS.length) img.src = COIN_NAME + "." + COIN_IMAGE_EXTS[i];
+      else img.remove();   // nothing found: the slot just stays empty
+    });
+    img.addEventListener("load", () => scheduleScatter());
+    img.src = COIN_NAME + "." + COIN_IMAGE_EXTS[0];
+    slot.appendChild(img);
+  }
+  function buildCoin(slot) {
+    if (!slot) return;
+    const video = document.createElement("video");
+    video.loop = true;
+    video.muted = !COIN_VIDEO_SOUND;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.setAttribute("playsinline", "");
+    let last = null;
+    for (const ext of COIN_VIDEO_EXTS) {
+      const src = document.createElement("source");
+      src.src = COIN_NAME + "." + ext;
+      video.appendChild(src);
+      last = src;
+    }
+    // The browser tries each file in turn; this fires only if none of them worked
+    last.addEventListener("error", () => {
+      const idx = coinVideos.indexOf(video);
+      if (idx > -1) coinVideos.splice(idx, 1);
+      video.remove();
+      useCoinImage(slot);
+    });
+    video.addEventListener("loadedmetadata", () => scheduleScatter());
+    slot.appendChild(video);
+    coinVideos.push(video);
+  }
+  buildCoin(document.getElementById("coinLeft"));
+  buildCoin(document.getElementById("coinRight"));
+
+  function playCoins() {
+    for (const v of coinVideos) {
+      try {
+        v.currentTime = 0;
+        const p = v.play();
+        if (p && typeof p.catch === "function") {
+          // If sound was blocked, fall back to silent playback so the picture still moves
+          p.catch(() => { try { v.muted = true; const q = v.play(); if (q && q.catch) q.catch(() => {}); } catch (e) {} });
+        }
+      } catch (e) { /* ignore */ }
+    }
+  }
+  function stopCoins() {
+    for (const v of coinVideos) {
+      try { v.pause(); v.currentTime = 0; } catch (e) { /* ignore */ }
+    }
+  }
+
+  /* ---------- "Guide" image scattered around the empty space ---------- */
+  const GUIDE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"];
+  const scatterLayer = document.getElementById("scatter");
+  const coinSlots = [document.getElementById("coinLeft"), document.getElementById("coinRight")];
+  const hackTop = document.querySelector(".hack-top");
+  const hackBottom = document.querySelector(".hack-bottom");
+  let guideSrc = null;
+  let guideAspect = 1;   // width / height of the Guide image
+
+  // Find the Guide file (tries a few common endings)
+  (function findGuide() {
+    const names = [...new Set([GUIDE_NAME, GUIDE_NAME.toLowerCase()])];
+    const list = [];
+    for (const n of names) for (const e of GUIDE_EXTS) list.push(n + "." + e);
+    let i = 0;
+    const probe = new Image();
+    probe.onload = () => {
+      guideSrc = list[i];
+      if (probe.naturalWidth && probe.naturalHeight) {
+        guideAspect = Math.min(3, Math.max(0.35, probe.naturalWidth / probe.naturalHeight));
+      }
+      scheduleScatter();
+    };
+    probe.onerror = () => { i++; if (i < list.length) probe.src = list[i]; };
+    probe.src = list[0];
+  })();
+
+  function rectOf(el) {
+    const r = el.getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom };
+  }
+  function textRect(el) {
+    const rg = document.createRange();
+    rg.selectNodeContents(el);
+    const r = rg.getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom };
+  }
+  // The area a video/image actually covers inside its box (it is letterboxed with object-fit: contain)
+  function containRect(el) {
+    const b = el.getBoundingClientRect();
+    const nw = el.videoWidth || el.naturalWidth;
+    const nh = el.videoHeight || el.naturalHeight;
+    if (!nw || !nh) return { l: b.left, t: b.top, r: b.right, b: b.bottom };
+    const sc = Math.min(b.width / nw, b.height / nh);
+    const w = nw * sc, h = nh * sc;
+    const cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+    return { l: cx - w / 2, t: cy - h / 2, r: cx + w / 2, b: cy + h / 2 };
+  }
+  function hits(a, b, gap) {
+    return a.l < b.r + gap && a.r > b.l - gap && a.t < b.b + gap && a.b > b.t - gap;
+  }
+  // Small seeded random generator: the same screen always gets the same arrangement
+  function makeRng(seed) {
+    return function () {
+      seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function layoutScatter() {
+    scatterLayer.textContent = "";
+    if (!guideSrc || !popupOpen) return;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const m = Math.min(vw, vh);
+
+    // Everything that is already on screen: copies must never touch these
+    const obstacles = [popupImg.style.display !== "none" ? rectOf(popupImg) : rectOf(popupFallback)];
+    for (const slot of coinSlots) for (const child of slot.children) obstacles.push(containRect(child));
+    obstacles.push(textRect(hackTop), textRect(hackBottom));
+
+    // Fill the biggest gaps first, then keep adding smaller copies into what is left.
+    // Each size sweeps the whole screen (from a random corner) and drops a copy anywhere it fits.
+    const rng = makeRng(20240601);
+    const gap = Math.max(3, m * 0.005);
+    const TILT = 7;                                   // degrees, +/-
+    const cosT = Math.cos(TILT * Math.PI / 180), sinT = Math.sin(TILT * Math.PI / 180);
+    const heights = [0.30, 0.25, 0.21, 0.175, 0.145, 0.12, 0.10, 0.085, 0.07, 0.058, 0.048, 0.04, 0.033]
+      .filter(f => f * 100 >= GUIDE_SMALLEST)
+      .map(f => Math.round(m * f));
+    const placed = [];
+    outer:
+    for (const h of heights) {
+      const w = Math.round(h * guideAspect);
+      const fw = w * cosT + h * sinT, fh = w * sinT + h * cosT;   // exact footprint of the tilted copy
+      if (fw > vw - 6 || fh > vh - 6) continue;
+      const step = Math.max(4, Math.round(Math.min(fw, fh) / 8));
+      const xs = [], ys = [];
+      for (let x = 3; x <= vw - fw - 3; x += step) xs.push(x);
+      for (let y = 3; y <= vh - fh - 3; y += step) ys.push(y);
+      if (rng() < 0.5) xs.reverse();
+      if (rng() < 0.5) ys.reverse();
+      for (const y of ys) {
+        for (const x of xs) {
+          if (placed.length >= GUIDE_MAX_TILES) break outer;
+          const rect = { l: x, t: y, r: x + fw, b: y + fh };
+          if (obstacles.some(o => hits(rect, o, gap))) continue;
+          if (placed.some(q => hits(rect, q.rect, gap))) continue;
+          placed.push({ rect, cx: x + fw / 2, cy: y + fh / 2, w, h, rot: rng() * TILT * 2 - TILT });
+        }
+      }
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const q of placed) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.draggable = false;
+      img.src = guideSrc;
+      img.style.left = (q.cx - q.w / 2) + "px";
+      img.style.top = (q.cy - q.h / 2) + "px";
+      img.style.width = q.w + "px";
+      img.style.height = q.h + "px";
+      img.style.transform = "rotate(" + q.rot.toFixed(1) + "deg)";
+      frag.appendChild(img);
+    }
+    scatterLayer.appendChild(frag);
+  }
+
+  let scatterQueued = false;
+  function scheduleScatter() {
+    if (scatterQueued) return;
+    scatterQueued = true;
+    requestAnimationFrame(() => { scatterQueued = false; layoutScatter(); });
+  }
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    if (!popupOpen) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(scheduleScatter, 120);
+  });
+  popupImg.addEventListener("load", () => scheduleScatter());
+  popupImg.addEventListener("error", () => scheduleScatter());
+
   /* ---------- Sound ---------- */
   const sound = new Audio(SOUND_SRC);
   sound.preload = "auto";
@@ -354,17 +606,21 @@
 
   function openPopup() {
     startSound();
+    playCoins();
     // If it failed earlier (e.g. you were offline), try again now
     if (imageFailed) startLoading();
     popup.classList.add("open");
     popupOpen = true;
     lockEscape();   // in case fullscreen is already on
+    scheduleScatter();
   }
   function closePopup() {
     stopSound();
+    stopCoins();
     wantFullscreen = false;
     popup.classList.remove("open");
     popupOpen = false;
+    scatterLayer.textContent = "";
     unlockEscape();   // closing the image gives Esc back its normal job
     cancelHoldClose();
   }

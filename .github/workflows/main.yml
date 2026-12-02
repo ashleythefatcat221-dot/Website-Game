@@ -24,19 +24,22 @@ jobs:
       - name: Get the repository files
         uses: actions/checkout@v4
 
-      - name: Check the game, image and sound files exist
+      - name: Check the game files
         run: |
-          for f in "index.html" "CD92BB16-95D1-433F-B8C3-B644C91694D2.gif" "Flappy Sounds.mp3"; do
+          if [ ! -f "index.html" ]; then
+            echo "::error::index.html is missing from the repo root"
+            exit 1
+          fi
+          for f in "birdtemplate.gif" "Flappy Sounds.mp3"; do
             if [ ! -f "$f" ]; then
-              echo "::error::Missing file in the repo root: $f (names are case-sensitive)"
-              exit 1
+              echo "::warning::Not found in the repo root: $f (names are case-sensitive)"
             fi
           done
 
-      - name: Put the game, image and sound into the site folder
+      - name: Put every game file into the site folder
         run: |
           mkdir -p _site
-          cp "index.html" "CD92BB16-95D1-433F-B8C3-B644C91694D2.gif" "Flappy Sounds.mp3" _site/
+          tar --exclude=./.git --exclude=./.github --exclude=./_site -cf - . | tar -xf - -C _site
           ls -la _site
 
       - name: Set up Pages

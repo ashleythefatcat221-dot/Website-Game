@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Flappy Bird v8</title>
+<title>Flappy Bird v9</title>
 <style>
   :root {
     --page-bg: #1b2a3a;
@@ -118,11 +118,11 @@
     border-radius: 8px;
     cursor: pointer;
     pointer-events: auto;
-    opacity: 0.12;   /* change this to make the buttons more or less see-through (0 = invisible, 1 = solid) */
+    opacity: 0.03;   /* almost invisible. Change to make them more or less see-through (0 = invisible, 1 = solid) */
     transition: opacity 0.15s;
   }
   #popup button:hover,
-  #popup button:focus-visible { opacity: 0.7; }
+  #popup button:focus-visible { opacity: 0.3; }
   #popup button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   @keyframes pop {
     from { opacity: 0; }
@@ -363,18 +363,41 @@
     } catch (e) { sound.muted = false; audioUnlocked = false; }
   }
 
+  // While the popup is showing, ask the browser to hand the Esc key to the page so a quick
+  // press does NOT leave fullscreen (Chrome/Edge only). Holding Esc for about 2 seconds still
+  // exits fullscreen: browsers always keep that safety exit. Firefox/Safari can't block Esc.
+  function lockEscape() {
+    try {
+      if (popupOpen && isFullscreen() && navigator.keyboard && navigator.keyboard.lock) {
+        navigator.keyboard.lock(["Escape"]).catch(() => {});
+      }
+    } catch (e) { /* not supported */ }
+  }
+  function unlockEscape() {
+    try {
+      if (navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock();
+    } catch (e) { /* not supported */ }
+  }
+  function onFullscreenChange() {
+    if (isFullscreen()) lockEscape(); else unlockEscape();
+  }
+  document.addEventListener("fullscreenchange", onFullscreenChange);
+  document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+
   function openPopup() {
     startSound();
     // If it failed earlier (e.g. you were offline), try again now
     if (imageFailed) startLoading();
     popup.classList.add("open");
     popupOpen = true;
+    lockEscape();   // in case fullscreen is already on
   }
   function closePopup() {
     stopSound();
     wantFullscreen = false;
     popup.classList.remove("open");
     popupOpen = false;
+    unlockEscape();   // closing the image gives Esc back its normal job
   }
   function triggerPopup() {
     if (popupOpen) return;
@@ -409,7 +432,11 @@
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.code === "Escape" && popupOpen) { closePopup(); return; }
+    if (e.code === "Escape" && popupOpen) {
+      e.preventDefault();
+      if (!isFullscreen()) closePopup();   // in fullscreen, Esc is swallowed (use the Close button)
+      return;
+    }
     if (e.code === "KeyR") { restartGame(); return; }
     if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
       e.preventDefault();

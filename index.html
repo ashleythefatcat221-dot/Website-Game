@@ -1,55 +1,678 @@
-name: Deploy Flappy Bird to GitHub Pages
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Flappy Bird v8</title>
+<style>
+  :root {
+    --page-bg: #1b2a3a;
+    --ink: #ffffff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    background: var(--page-bg);
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    font-family: "Trebuchet MS", "Segoe UI", Arial, sans-serif;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  canvas {
+    display: block;
+    height: min(100vh, 150vw);
+    width: min(66.6667vh, 100vw);
+    max-width: 100%;
+    max-height: 100%;
+    image-rendering: auto;
+    cursor: pointer;
+  }
 
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  /* Popup */
+  #popup {
+    position: fixed;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: #000;
+    z-index: 100;
+    padding: 0;
+    pointer-events: none; /* clicks pass through so the game keeps running */
+  }
+  #popup.open { display: flex; }
+  #popup .box {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #popup img {
+    /* Image size: change 80 to make it bigger or smaller (100 = full screen) */
+    max-width: 80vw;
+    max-height: 75vh;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    animation: pop 0.25s ease-out;
+  }
+  #popup .fallback {
+    display: none;
+    color: var(--ink);
+    font-size: 22px;
+    text-align: center;
+    padding: 24px 32px;
+    background: rgba(0, 0, 0, 0.8);
+    border-radius: 10px;
+    max-width: 90vw;
+  }
+  #popup .fallback { position: relative; }
+  #popup .buttons {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    pointer-events: none;
+  }
+  #popup .hack {
+    position: absolute;
+    left: 0;
+    right: 0;
+    padding: 0 12px;
+    text-align: center;
+    font-family: "Courier New", Courier, monospace;
+    font-weight: bold;
+    letter-spacing: 0.08em;
+    color: #ff2a2a;
+    text-shadow: 0 0 6px #ff0000, 0 0 16px #a00000;
+    pointer-events: none;
+    z-index: 2;
+  }
+  #popup .hack-top {
+    top: calc(16px + env(safe-area-inset-top, 0px));
+    font-size: clamp(24px, 6.5vw, 68px);
+  }
+  #popup .hack-bottom {
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    font-size: clamp(20px, 4.4vw, 42px);
+  }
+  #popup .fallback a { color: #ffd84a; pointer-events: auto; }
+  #popup button {
+    padding: 10px 26px;
+    font-size: 16px;
+    font-family: inherit;
+    font-weight: bold;
+    color: #1b2a3a;
+    background: #ffd84a;
+    border: 3px solid #1b2a3a;
+    border-radius: 8px;
+    cursor: pointer;
+    pointer-events: auto;
+    opacity: 0.12;   /* change this to make the buttons more or less see-through (0 = invisible, 1 = solid) */
+    transition: opacity 0.15s;
+  }
+  #popup button:hover,
+  #popup button:focus-visible { opacity: 0.7; }
+  #popup button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  @keyframes pop {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #popup img { animation: none; }
+  }
+</style>
+</head>
+<body>
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+<canvas id="game" width="400" height="600" aria-label="Flappy Bird game. Click, tap or press space to flap."></canvas>
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
+<div id="popup" role="dialog" aria-modal="true" aria-label="Image">
+  <div class="box">
+    <div class="hack hack-top">HACKED BY ATLAS TOBY</div>
+    <img id="popupImg" alt="Popup image">
+    <div class="fallback" id="popupFallback">Loading image…</div>
+    <div class="hack hack-bottom">IP - 192.168.1.1/225</div>
+    <div class="buttons">
+      <button id="restartBtn" type="button">Restart game</button>
+      <button id="closeBtn" type="button">Close image</button>
+    </div>
+  </div>
+</div>
 
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Get the repository files
-        uses: actions/checkout@v4
+<script>
+(() => {
+  "use strict";
 
-      - name: Check the game files
-        run: |
-          if [ ! -f "index.html" ]; then
-            echo "::error::index.html is missing from the repo root"
-            exit 1
-          fi
-          for f in "birdtemplate.gif" "Flappy Sounds.mp3"; do
-            if [ ! -f "$f" ]; then
-              echo "::warning::Not found in the repo root: $f (names are case-sensitive)"
-            fi
-          done
+  /* ============ SETTINGS (edit these) ============ */
+  // Image file in your repo (same folder as index.html), or a full https:// link to an image. File names are case-sensitive on GitHub Pages.
+  const IMAGE_SRC = "birdtemplate.gif?v=2";
+  // Other names to try if the file above isn't found (in case the file name or ending differs a little)
+  const IMAGE_ALTERNATES = ["birdtemplate.GIF", "birdtemplate.png", "birdtemplate.jpg", "birdtemplate.jpeg", "birdtemplate.webp", "birdtemplate", "CD92BB16-95D1-433F-B8C3-B644C91694D2.gif"];
+  const POINTS_BEFORE_POPUP = 10;  // score the player must reach before the popup, text, sound and fullscreen happen
+  const SOUND_SRC = "Flappy%20Sounds.mp3?v=2"; // mp3 in your repo, same folder as index.html (%20 = the space in the file name)
+  const SOUND_VOLUME = 1;          // 0 = silent, 1 = full (the player's device volume still applies)
+  /* ================================================ */
 
-      - name: Put every game file into the site folder
-        run: |
-          mkdir -p _site
-          tar --exclude=./.git --exclude=./.github --exclude=./_site -cf - . | tar -xf - -C _site
-          ls -la _site
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;   // 400
+  const H = canvas.height;  // 600
 
-      - name: Set up Pages
-        uses: actions/configure-pages@v5
+  // Game constants
+  const GROUND_H = 80;
+  const GRAVITY = 1500;       // px/s^2
+  const FLAP_V = -440;        // px/s
+  const PIPE_W = 64;
+  const PIPE_GAP = 160;
+  const PIPE_SPEED = 150;     // px/s
+  const PIPE_SPACING = 230;   // px between pipes
+  const PIPE_CAP_H = 24;
+  const BIRD_X = 100;
+  const BIRD_R = 15;
 
-      - name: Upload the site folder
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
+  let state = "ready";        // ready | playing | over
+  let bird, pipes, score, groundX, cloudX;
+  let best = 0;
+  try { best = parseInt(localStorage.getItem("flappyBest") || "0", 10) || 0; } catch (e) {}
 
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+  let popupOpen = false;
+  let wantFullscreen = false;   // true while fullscreen has been requested but not granted yet
+  let wantSound = false;        // true while the sound was blocked and should be retried on the next click
+  let audioUnlocked = false;
+  let overTime = 0;
+
+  function reset() {
+    bird = { y: H / 2 - 20, vy: 0, rot: 0, t: 0 };
+    pipes = [];
+    score = 0;
+    groundX = 0;
+    cloudX = 0;
+  }
+  reset();
+
+  function addPipe(x) {
+    const minTop = 70;
+    const maxTop = H - GROUND_H - PIPE_GAP - 70;
+    const top = minTop + Math.random() * (maxTop - minTop);
+    pipes.push({ x, top, scored: false });
+  }
+
+  function flap() {
+    if (state === "ready") {
+      state = "playing";
+      addPipe(W + 80);
+      addPipe(W + 80 + PIPE_SPACING);
+      addPipe(W + 80 + PIPE_SPACING * 2);
+      bird.vy = FLAP_V;
+    } else if (state === "playing") {
+      bird.vy = FLAP_V;
+    } else if (state === "over" && overTime > 0.5) {
+      restartGame(false);   // keep the image up; use "Close image" to dismiss it
+    }
+  }
+
+  function die() {
+    state = "over";
+    overTime = 0;
+    if (score > best) {
+      best = score;
+      try { localStorage.setItem("flappyBest", String(best)); } catch (e) {}
+    }
+  }
+
+  /* ---------- Fullscreen + popup ---------- */
+  function isFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+  function goFullscreen() {
+    if (isFullscreen()) { wantFullscreen = false; return; }
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+    if (!req) { wantFullscreen = false; return; }   // e.g. iPhone: not supported
+    wantFullscreen = true;                          // stays true until the browser says yes
+    try {
+      const p = req.call(el);
+      if (p && typeof p.then === "function") {
+        p.then(() => { wantFullscreen = false; }, () => { /* blocked: retried on next click */ });
+      } else {
+        wantFullscreen = false;
+      }
+    } catch (e) { /* retried on next click */ }
+  }
+
+  const popup = document.getElementById("popup");
+  const popupImg = document.getElementById("popupImg");
+  const popupFallback = document.getElementById("popupFallback");
+  const closeBtn = document.getElementById("closeBtn");
+  const restartBtn = document.getElementById("restartBtn");
+
+  // Preload the image as soon as the page opens so it is ready when the popup fires.
+  // Builds a list of alternate addresses for the same image and tries them one by one.
+  const urls = [IMAGE_SRC, ...IMAGE_ALTERNATES];
+  const giphyId = (IMAGE_SRC.match(/giphy\.com\/(?:media\/)?(?:v1\.[^\/]+\/)?([A-Za-z0-9]+)\/giphy\.gif/) || [])[1];
+  if (giphyId) {
+    urls.push(
+      "https://media.giphy.com/media/" + giphyId + "/giphy.gif",
+      "https://i.giphy.com/" + giphyId + ".gif",
+      "https://media1.giphy.com/media/" + giphyId + "/giphy.gif",
+      "https://media2.giphy.com/media/" + giphyId + "/giphy.gif"
+    );
+  }
+  const discordAlt = IMAGE_SRC.replace("cdn.discordapp.com", "media.discordapp.net");
+  if (discordAlt !== IMAGE_SRC) urls.push(discordAlt);
+
+  // Web links are tried twice: without a referrer, then with the browser default
+  const attempts = [];
+  for (const u of [...new Set(urls)]) {
+    attempts.push({ url: u, policy: "no-referrer" });
+    if (/^https?:/i.test(u)) attempts.push({ url: u, policy: "" });
+  }
+  let attemptIndex = 0;
+  let imageLoaded = false;
+  let imageFailed = false;
+
+  function showStatus(html) {
+    popupImg.style.display = "none";
+    popupFallback.innerHTML = html;
+    popupFallback.style.display = "block";
+  }
+  function loadImage() {
+    const a = attempts[attemptIndex];
+    popupImg.referrerPolicy = a.policy;
+    popupImg.src = a.url;
+  }
+  function startLoading() {
+    attemptIndex = 0;
+    imageLoaded = false;
+    imageFailed = false;
+    showStatus("Loading image\u2026");
+    loadImage();
+  }
+  popupImg.addEventListener("load", () => {
+    imageLoaded = true;
+    imageFailed = false;
+    popupFallback.style.display = "none";
+    popupImg.style.display = "block";
+  });
+  popupImg.addEventListener("error", () => {
+    attemptIndex++;
+    if (attemptIndex < attempts.length) {
+      loadImage();
+    } else {
+      imageFailed = true;
+      const link = document.createElement("a");
+      link.href = IMAGE_SRC;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "Open the image link";
+      showStatus("Image failed to load.<br>Check that the image file is in your repo and its name matches <b>IMAGE_SRC</b> in index.html.<br>");
+      popupFallback.appendChild(link);
+    }
+  });
+  startLoading();
+
+  /* ---------- Sound ---------- */
+  const sound = new Audio(SOUND_SRC);
+  sound.preload = "auto";
+  sound.volume = SOUND_VOLUME;
+
+  function startSound() {
+    try {
+      sound.muted = false;
+      sound.currentTime = 0;
+      wantSound = false;
+      const p = sound.play();
+      if (p && typeof p.catch === "function") p.catch(() => { wantSound = true; }); // retried on next click
+    } catch (e) { wantSound = true; }
+  }
+  function stopSound() {
+    wantSound = false;
+    try {
+      sound.pause();
+      sound.currentTime = 0;
+    } catch (e) { /* ignore */ }
+  }
+  // Because the popup now fires mid-game (not on a click), "unlock" the sound on the
+  // player's first click by playing it silently for a moment. Browsers then let it play later.
+  function unlockSound() {
+    if (audioUnlocked) return;
+    audioUnlocked = true;
+    try {
+      sound.muted = true;
+      const p = sound.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          if (!popupOpen) { sound.pause(); sound.currentTime = 0; }
+          sound.muted = false;
+        }).catch(() => { sound.muted = false; audioUnlocked = false; });
+      } else {
+        if (!popupOpen) sound.pause();
+        sound.muted = false;
+      }
+    } catch (e) { sound.muted = false; audioUnlocked = false; }
+  }
+
+  function openPopup() {
+    startSound();
+    // If it failed earlier (e.g. you were offline), try again now
+    if (imageFailed) startLoading();
+    popup.classList.add("open");
+    popupOpen = true;
+  }
+  function closePopup() {
+    stopSound();
+    wantFullscreen = false;
+    popup.classList.remove("open");
+    popupOpen = false;
+  }
+  function triggerPopup() {
+    if (popupOpen) return;
+    goFullscreen();   // may need a click to be allowed; retried on the next click if blocked
+    openPopup();      // shows the image + text and starts the sound
+  }
+  function restartGame(closePop = true) {
+    reset();
+    state = "ready";
+    if (closePop) closePopup();
+  }
+  closeBtn.addEventListener("click", (e) => { e.stopPropagation(); closePopup(); closeBtn.blur(); });
+  restartBtn.addEventListener("click", (e) => { e.stopPropagation(); restartGame(); restartBtn.blur(); });
+  // Clicking the buttons should not also flap the bird
+  for (const b of [closeBtn, restartBtn]) {
+    b.addEventListener("pointerdown", (e) => e.stopPropagation());
+  }
+
+  /* ---------- Input ---------- */
+  document.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    flap();
+  });
+
+  // A full click/tap is what browsers accept for sound and fullscreen.
+  document.addEventListener("click", () => {
+    unlockSound();
+    if (popupOpen) {
+      if (wantFullscreen) goFullscreen();
+      if (wantSound) startSound();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.code === "Escape" && popupOpen) { closePopup(); return; }
+    if (e.code === "KeyR") { restartGame(); return; }
+    if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
+      e.preventDefault();
+      if (!e.repeat) flap();
+    }
+  });
+
+  // Stop Space from "clicking" a focused button
+  document.addEventListener("keyup", (e) => {
+    if (e.code === "Space") e.preventDefault();
+  });
+
+  /* ---------- Update ---------- */
+  function update(dt) {
+    cloudX = (cloudX + 12 * dt) % W;
+
+    if (state === "ready") {
+      bird.t += dt;
+      bird.y = H / 2 - 20 + Math.sin(bird.t * 4) * 8;
+      groundX = (groundX + PIPE_SPEED * dt) % 24;
+      return;
+    }
+
+    if (state === "over") {
+      overTime += dt;
+      // bird falls to the ground
+      const floor = H - GROUND_H - BIRD_R;
+      if (bird.y < floor) {
+        bird.vy += GRAVITY * dt;
+        bird.y = Math.min(floor, bird.y + bird.vy * dt);
+        bird.rot = Math.min(Math.PI / 2, bird.rot + 6 * dt);
+      }
+      return;
+    }
+
+    // playing
+    bird.vy += GRAVITY * dt;
+    bird.y += bird.vy * dt;
+    bird.rot = Math.max(-0.45, Math.min(Math.PI / 2, bird.vy / 600));
+    groundX = (groundX + PIPE_SPEED * dt) % 24;
+
+    for (const p of pipes) p.x -= PIPE_SPEED * dt;
+
+    // recycle pipes
+    if (pipes.length && pipes[0].x + PIPE_W < -10) {
+      pipes.shift();
+      const last = pipes[pipes.length - 1];
+      addPipe(last.x + PIPE_SPACING);
+    }
+
+    // scoring + collisions
+    for (const p of pipes) {
+      if (!p.scored && p.x + PIPE_W < BIRD_X - BIRD_R) {
+        p.scored = true;
+        score++;
+        if (score === POINTS_BEFORE_POPUP) triggerPopup();
+      }
+      const hitX = BIRD_X + BIRD_R - 3 > p.x && BIRD_X - BIRD_R + 3 < p.x + PIPE_W;
+      if (hitX) {
+        const hitTop = bird.y - BIRD_R + 3 < p.top;
+        const hitBottom = bird.y + BIRD_R - 3 > p.top + PIPE_GAP;
+        if (hitTop || hitBottom) { die(); return; }
+      }
+    }
+
+    // ground / ceiling
+    if (bird.y + BIRD_R >= H - GROUND_H) {
+      bird.y = H - GROUND_H - BIRD_R;
+      die();
+      return;
+    }
+    if (bird.y - BIRD_R < 0) {
+      bird.y = BIRD_R;
+      bird.vy = 0;
+    }
+  }
+
+  /* ---------- Drawing ---------- */
+  function drawBackground() {
+    const g = ctx.createLinearGradient(0, 0, 0, H - GROUND_H);
+    g.addColorStop(0, "#4ec0ca");
+    g.addColorStop(1, "#bfeef2");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // clouds
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    const clouds = [[60, 110, 1], [230, 170, 0.8], [340, 80, 0.6], [150, 250, 0.7]];
+    for (const [cx, cy, s] of clouds) {
+      let x = (cx - cloudX + W * 2) % (W + 120) - 60;
+      ctx.beginPath();
+      ctx.arc(x, cy, 22 * s, 0, Math.PI * 2);
+      ctx.arc(x + 24 * s, cy - 10 * s, 28 * s, 0, Math.PI * 2);
+      ctx.arc(x + 52 * s, cy, 22 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // skyline hills
+    ctx.fillStyle = "#8fd18b";
+    ctx.beginPath();
+    ctx.moveTo(0, H - GROUND_H);
+    for (let x = 0; x <= W; x += 20) {
+      ctx.lineTo(x, H - GROUND_H - 30 - Math.sin(x * 0.02) * 18 - Math.sin(x * 0.05) * 6);
+    }
+    ctx.lineTo(W, H - GROUND_H);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawPipe(p) {
+    const bodyCol = "#73bf2e";
+    const edgeCol = "#2e5a12";
+    const light = "#9be04d";
+
+    function segment(x, y, w, h) {
+      ctx.fillStyle = bodyCol;
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = light;
+      ctx.fillRect(x + 5, y, 8, h);
+      ctx.strokeStyle = edgeCol;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+    }
+
+    const capW = PIPE_W + 8;
+    const capX = p.x - 4;
+
+    // top pipe
+    segment(p.x, -5, PIPE_W, p.top + 5 - PIPE_CAP_H);
+    segment(capX, p.top - PIPE_CAP_H, capW, PIPE_CAP_H);
+
+    // bottom pipe
+    const by = p.top + PIPE_GAP;
+    segment(capX, by, capW, PIPE_CAP_H);
+    segment(p.x, by + PIPE_CAP_H, PIPE_W, H - GROUND_H - (by + PIPE_CAP_H));
+  }
+
+  function drawGround() {
+    const y = H - GROUND_H;
+    ctx.fillStyle = "#ded895";
+    ctx.fillRect(0, y, W, GROUND_H);
+    ctx.fillStyle = "#73bf2e";
+    ctx.fillRect(0, y, W, 14);
+    // stripes
+    ctx.fillStyle = "#9be04d";
+    for (let x = -24 + (24 - groundX); x < W; x += 24) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 12, y);
+      ctx.lineTo(x, y + 14);
+      ctx.lineTo(x - 12, y + 14);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = "#2e5a12";
+    ctx.fillRect(0, y + 14, W, 3);
+    ctx.fillStyle = "#cdbf6b";
+    ctx.fillRect(0, y + 17, W, 6);
+  }
+
+  function drawBird() {
+    ctx.save();
+    ctx.translate(BIRD_X, bird.y);
+    ctx.rotate(bird.rot);
+
+    // body
+    ctx.fillStyle = "#f7d33b";
+    ctx.strokeStyle = "#533a14";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, BIRD_R + 3, BIRD_R, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // wing
+    const flapAnim = state === "over" ? 0 : Math.sin(performance.now() / 70) * 4;
+    ctx.fillStyle = "#fff3b0";
+    ctx.beginPath();
+    ctx.ellipse(-5, 3 + flapAnim * 0.4, 8, 5, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // eye
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(8, -5, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    ctx.arc(10, -5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // beak
+    ctx.fillStyle = "#f0612b";
+    ctx.beginPath();
+    ctx.moveTo(12, 1);
+    ctx.lineTo(24, 4);
+    ctx.lineTo(12, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function outlinedText(text, x, y, size, align) {
+    ctx.font = "bold " + size + "px 'Trebuchet MS', 'Segoe UI', Arial, sans-serif";
+    ctx.textAlign = align || "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = Math.max(4, size / 7);
+    ctx.strokeStyle = "#533a14";
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(text, x, y);
+  }
+
+  function draw() {
+    drawBackground();
+    for (const p of pipes) drawPipe(p);
+    drawGround();
+    drawBird();
+
+    if (state === "playing") {
+      outlinedText(String(score), W / 2, 70, 52);
+    } else if (state === "ready") {
+      outlinedText("Flappy Bird", W / 2, 140, 44);
+      outlinedText("Click, tap or press Space", W / 2, 400, 22);
+      outlinedText("Best: " + best, W / 2, 440, 20);
+    } else if (state === "over") {
+      outlinedText("Game Over", W / 2, 150, 46);
+      // score panel
+      ctx.fillStyle = "#ded895";
+      ctx.strokeStyle = "#533a14";
+      ctx.lineWidth = 4;
+      const px = W / 2 - 110, py = 210, pw = 220, ph = 120;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(px, py, pw, ph, 12) : ctx.rect(px, py, pw, ph);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#533a14";
+      ctx.font = "bold 20px 'Trebuchet MS', Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Score  " + score, W / 2, py + 38);
+      ctx.fillText("Best  " + best, W / 2, py + 84);
+      if (overTime > 0.5) outlinedText("Click to play again", W / 2, 390, 22);
+    }
+  }
+
+  /* ---------- Main loop ---------- */
+  let last = performance.now();
+  function frame(now) {
+    let dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.033) dt = 0.033; // clamp so tab-switching doesn't cause jumps
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

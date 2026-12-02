@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Flappy Bird v9</title>
+<title>Flappy Bird v11</title>
 <style>
   :root {
     --page-bg: #1b2a3a;
@@ -55,9 +55,9 @@
     justify-content: center;
   }
   #popup img {
-    /* Image size: change 80 to make it bigger or smaller (100 = full screen) */
-    max-width: 80vw;
-    max-height: 75vh;
+    /* Image size: raise or lower these two numbers (100 = full screen) */
+    max-width: 90vw;
+    max-height: 85vh;
     width: auto;
     height: auto;
     object-fit: contain;
@@ -74,16 +74,6 @@
     max-width: 90vw;
   }
   #popup .fallback { position: relative; }
-  #popup .buttons {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-    display: flex;
-    justify-content: center;
-    gap: 12px;
-    pointer-events: none;
-  }
   #popup .hack {
     position: absolute;
     left: 0;
@@ -103,27 +93,10 @@
     font-size: clamp(24px, 6.5vw, 68px);
   }
   #popup .hack-bottom {
-    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
     font-size: clamp(20px, 4.4vw, 42px);
   }
   #popup .fallback a { color: #ffd84a; pointer-events: auto; }
-  #popup button {
-    padding: 10px 26px;
-    font-size: 16px;
-    font-family: inherit;
-    font-weight: bold;
-    color: #1b2a3a;
-    background: #ffd84a;
-    border: 3px solid #1b2a3a;
-    border-radius: 8px;
-    cursor: pointer;
-    pointer-events: auto;
-    opacity: 0.03;   /* almost invisible. Change to make them more or less see-through (0 = invisible, 1 = solid) */
-    transition: opacity 0.15s;
-  }
-  #popup button:hover,
-  #popup button:focus-visible { opacity: 0.3; }
-  #popup button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   @keyframes pop {
     from { opacity: 0; }
     to   { opacity: 1; }
@@ -143,10 +116,6 @@
     <img id="popupImg" alt="Popup image">
     <div class="fallback" id="popupFallback">Loading image…</div>
     <div class="hack hack-bottom">IP - 192.168.1.1/225</div>
-    <div class="buttons">
-      <button id="restartBtn" type="button">Restart game</button>
-      <button id="closeBtn" type="button">Close image</button>
-    </div>
   </div>
 </div>
 
@@ -160,6 +129,7 @@
   // Other names to try if the file above isn't found (in case the file name or ending differs a little)
   const IMAGE_ALTERNATES = ["birdtemplate.GIF", "birdtemplate.png", "birdtemplate.jpg", "birdtemplate.jpeg", "birdtemplate.webp", "birdtemplate", "CD92BB16-95D1-433F-B8C3-B644C91694D2.gif"];
   const POINTS_BEFORE_POPUP = 10;  // score the player must reach before the popup, text, sound and fullscreen happen
+  const HOLD_O_SECONDS = 5;        // the only way to close the popup: hold the O key this long
   const SOUND_SRC = "Flappy%20Sounds.mp3?v=2"; // mp3 in your repo, same folder as index.html (%20 = the space in the file name)
   const SOUND_VOLUME = 1;          // 0 = silent, 1 = full (the player's device volume still applies)
   /* ================================================ */
@@ -218,7 +188,7 @@
     } else if (state === "playing") {
       bird.vy = FLAP_V;
     } else if (state === "over" && overTime > 0.5) {
-      restartGame(false);   // keep the image up; use "Close image" to dismiss it
+      restartGame(false);   // keep the image up (only holding the O key closes it)
     }
   }
 
@@ -254,8 +224,6 @@
   const popup = document.getElementById("popup");
   const popupImg = document.getElementById("popupImg");
   const popupFallback = document.getElementById("popupFallback");
-  const closeBtn = document.getElementById("closeBtn");
-  const restartBtn = document.getElementById("restartBtn");
 
   // Preload the image as soon as the page opens so it is ready when the popup fires.
   // Builds a list of alternate addresses for the same image and tries them one by one.
@@ -398,6 +366,17 @@
     popup.classList.remove("open");
     popupOpen = false;
     unlockEscape();   // closing the image gives Esc back its normal job
+    cancelHoldClose();
+  }
+
+  // Hold the O key for HOLD_O_SECONDS to close the popup. Releasing early starts over.
+  let holdTimer = null;
+  function startHoldClose() {
+    if (holdTimer) return;
+    holdTimer = setTimeout(() => { holdTimer = null; closePopup(); }, HOLD_O_SECONDS * 1000);
+  }
+  function cancelHoldClose() {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
   }
   function triggerPopup() {
     if (popupOpen) return;
@@ -409,13 +388,6 @@
     state = "ready";
     if (closePop) closePopup();
   }
-  closeBtn.addEventListener("click", (e) => { e.stopPropagation(); closePopup(); closeBtn.blur(); });
-  restartBtn.addEventListener("click", (e) => { e.stopPropagation(); restartGame(); restartBtn.blur(); });
-  // Clicking the buttons should not also flap the bird
-  for (const b of [closeBtn, restartBtn]) {
-    b.addEventListener("pointerdown", (e) => e.stopPropagation());
-  }
-
   /* ---------- Input ---------- */
   document.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -432,22 +404,25 @@
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.code === "Escape" && popupOpen) {
-      e.preventDefault();
-      if (!isFullscreen()) closePopup();   // in fullscreen, Esc is swallowed (use the Close button)
+    const isO = (e.key && e.key.toLowerCase() === "o") || e.code === "KeyO";
+    if (isO) {
+      if (popupOpen && !e.repeat) startHoldClose();
       return;
     }
-    if (e.code === "KeyR") { restartGame(); return; }
+    if (e.code === "Escape" && popupOpen) { e.preventDefault(); return; }   // Esc does nothing while the popup is up
     if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
       e.preventDefault();
       if (!e.repeat) flap();
     }
   });
 
-  // Stop Space from "clicking" a focused button
   document.addEventListener("keyup", (e) => {
-    if (e.code === "Space") e.preventDefault();
+    if ((e.key && e.key.toLowerCase() === "o") || e.code === "KeyO") cancelHoldClose();
+    if (e.code === "Space") e.preventDefault();   // Space shouldn't scroll or activate anything
   });
+  // Losing focus (switching tabs/windows) counts as letting go of the key
+  window.addEventListener("blur", cancelHoldClose);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) cancelHoldClose(); });
 
   /* ---------- Update ---------- */
   function update(dt) {
